@@ -1,0 +1,543 @@
+# Northstar Retail Data Platform
+
+## 1. Project Overview
+
+Northstar Retail Data Platform is a data engineering project designed to build and orchestrate retail data pipelines using Apache Airflow.
+
+This repository contains the local Airflow development environment used to develop, test and validate workflows before integrating with AWS services.
+
+The initial focus is on establishing a reliable and reproducible Airflow development environment.
+
+### Project Objectives
+
+- Build and orchestrate data pipelines using Apache Airflow.
+- Develop and test DAGs locally.
+- Understand task dependencies, scheduling and execution.
+- Implement failure handling, retries and logging.
+- Prepare for integration with AWS S3, Glue, Athena and other services.
+- Maintain a secure and reproducible development environment.
+
+---
+
+## 2. Technology Stack
+
+| Component | Version / Configuration |
+|---|---|
+| Operating System | Windows 11 |
+| Linux Environment | WSL 2 - Ubuntu |
+| IDE | Visual Studio Code |
+| Container Platform | Docker Desktop |
+| Docker Engine | 29.9.3 (verified during setup) |
+| Docker Compose | 5.7.1 (verified during setup) |
+| Apache Airflow | 3.3.1 |
+| Executor | CeleryExecutor |
+| Metadata Database | PostgreSQL 16 |
+| Message Broker | Redis 7.2-bookworm |
+| Amazon Provider | 9.34.0 |
+| Standard Provider | 1.17.0 |
+| PostgreSQL Provider | 7.0.1 |
+| Celery Provider | 3.23.1 |
+
+Note: Provider versions above represent the versions observed in the local environment. A separate explicit provider constraints/lock file has not yet been established.
+
+---
+
+## 3. Project Directory Structure
+
+```text
+northstar-retail-airflow/
+│
+├── dags/
+│   ├── northstar_hello_world.py
+│   └── northstar_retail_etl.py
+│
+├── logs/
+│
+├── plugins/
+│
+├── config/
+│
+├── docker-compose.yaml
+├── .env
+└── README.md
+```
+
+### Directory Purpose
+
+| Directory / File | Purpose |
+|---|---|
+| dags/ | Contains Airflow DAG Python files |
+| logs/ | Stores Airflow task and service logs |
+| plugins/ | Custom Airflow plugins |
+| config/ | Airflow configuration files |
+| docker-compose.yaml | Defines Airflow services and infrastructure |
+| .env | Stores local environment configuration |
+| README.md | Project documentation |
+
+---
+
+## 4. Local Airflow Architecture
+
+The local environment uses Docker Compose to run the Airflow services.
+
+### Architecture Components
+
+**Apache Airflow**
+
+Responsible for workflow orchestration, DAG parsing, scheduling and execution coordination.
+
+**Scheduler**
+
+Determines which tasks should be scheduled for execution.
+
+**DAG Processor**
+
+Scans and parses Python DAG files from the configured DAG folder.
+
+**API Server**
+
+Provides the Airflow web interface and API.
+
+**Worker**
+
+Executes the scheduled tasks.
+
+**Triggerer**
+
+Handles deferrable tasks.
+
+**PostgreSQL**
+
+Stores Airflow metadata, including DAG runs, task instances and execution states.
+
+**Redis**
+
+Acts as the Celery message broker, distributing task messages to workers.
+
+**CeleryExecutor**
+
+Allows Airflow to distribute task execution through workers using a message broker.
+
+### Architecture Design Decision
+
+CeleryExecutor is used in this local development setup.
+
+It provides practical exposure to distributed task execution and worker-based architecture.
+
+PostgreSQL is used for persistent metadata storage, while Redis is used for task message distribution.
+
+A simpler executor could reduce local infrastructure requirements, but CeleryExecutor provides useful experience with distributed Airflow deployments.
+
+This Docker Compose environment is intended for local development and learning, not production deployment.
+
+---
+
+## 5. Prerequisites
+
+The following software is required:
+
+1. Windows 11.
+2. WSL 2.
+3. Ubuntu distribution installed in WSL.
+4. Docker Desktop with WSL integration enabled.
+5. Visual Studio Code.
+6. VS Code WSL extension.
+7. Git and curl utilities available in Ubuntu.
+
+The project is maintained inside the Ubuntu Linux filesystem for better compatibility with Docker and WSL.
+
+Project location:
+
+```bash
+/home/kovilapu/projects/northstar-retail-airflow
+```
+
+---
+
+## 6. Initial Airflow Installation
+
+The local environment uses the official Apache Airflow Docker Compose configuration for Airflow 3.3.1.
+
+### Step 1: Create the project directory
+
+```bash
+mkdir -p ~/projects/northstar-retail-airflow
+
+cd ~/projects/northstar-retail-airflow
+```
+
+### Step 2: Download the official Compose file
+
+```bash
+curl -LfO 'https://airflow.apache.org/docs/apache-airflow/3.3.1/docker-compose.yaml'
+```
+
+### Step 3: Create the environment file
+
+Generate the Airflow UID:
+
+```bash
+echo "AIRFLOW_UID=$(id -u)" > .env
+```
+
+Generate a Fernet key:
+
+```bash
+FERNET_KEY=$(python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())') && printf 'FERNET_KEY=%s\n' "$FERNET_KEY" >> .env
+```
+
+Important:
+- Do not share the actual Fernet key.
+- Preserve the same Fernet key across restarts.
+- Do not commit `.env` to a public repository.
+
+### Step 4: Validate the Compose configuration
+
+```bash
+docker compose config --quiet
+```
+
+No output indicates successful validation.
+
+### Step 5: Initialize Airflow
+
+```bash
+docker compose up airflow-init
+```
+
+Wait for initialization to complete successfully.
+
+Expected result:
+
+```text
+airflow-init exited with code 0
+```
+
+### Step 6: Start Airflow
+
+```bash
+docker compose up -d
+```
+
+### Step 7: Verify running services
+
+```bash
+docker compose ps
+```
+
+Check the health and status of the Airflow services, PostgreSQL and Redis.
+
+---
+
+## 7. Accessing Airflow Web UI
+
+Open the following URL:
+
+http://localhost:8080
+
+Default local development credentials:
+
+| Field | Value |
+|---|---|
+| Username | airflow |
+| Password | airflow |
+
+Security note: These are development credentials. They must not be used in a production environment.
+
+---
+
+## 8. Environment Management Commands
+
+Run these commands from the project directory in the Ubuntu terminal.
+
+### Check container status
+
+```bash
+docker compose ps
+```
+
+### Start Airflow services
+
+```bash
+docker compose start
+```
+
+### Stop Airflow services
+
+```bash
+docker compose stop
+```
+
+### Start services in detached mode
+
+```bash
+docker compose up -d
+```
+
+### View all service logs
+
+```bash
+docker compose logs -f
+```
+
+### View DAG Processor logs
+
+```bash
+docker compose logs --tail=80 airflow-dag-processor
+```
+
+### Restart services
+
+```bash
+docker compose restart
+```
+
+### Stop and remove containers and networks
+
+```bash
+docker compose down
+```
+
+This removes the Compose containers and network but does not request removal of named volumes.
+
+### Complete local reset - use with caution
+
+```bash
+docker compose down --volumes
+```
+
+Warning: This removes Compose-managed volumes and can permanently delete the local PostgreSQL metadata database and other persisted data.
+
+Use this only when you intentionally want a fresh environment and have considered the data you will lose.
+
+After a reset, initialize Airflow again before starting the services.
+
+---
+
+## 9. DAG Development
+
+Airflow DAG files are stored inside:
+
+```text
+dags/
+```
+
+### DAG 1: Hello World
+
+File:
+
+```text
+dags/northstar_hello_world.py
+```
+
+Purpose:
+
+- Understand basic DAG structure.
+- Create a Python function.
+- Execute a Python function using PythonOperator.
+- Observe task execution and logs.
+
+### DAG 2: Northstar Retail ETL
+
+File:
+
+```text
+dags/northstar_retail_etl.py
+```
+
+Purpose:
+
+- Understand multiple tasks.
+- Define task dependencies.
+- Use PythonOperator.
+- Retrieve configuration from Airflow Variables.
+- Observe successful and failed task executions.
+
+Workflow:
+
+```text
+Extract Sales
+     |
+     v
+Transform Sales
+     |
+     v
+Load Sales
+     |
+     v
+Check Environment
+```
+
+### Task Dependency Example
+
+```python
+extract_task >> transform_task >> load_task
+```
+
+This defines the execution order between dependent tasks.
+
+---
+
+## 10. Airflow Variables and Connections
+
+### Variables
+
+Airflow Variables store configurable values that DAGs can retrieve at runtime.
+
+Example:
+
+| Variable Key | Value |
+|---|---|
+| northstar_environment | dev |
+
+Example usage:
+
+```python
+from airflow.sdk import Variable
+
+environment = Variable.get("northstar_environment")
+```
+
+### Connections
+
+Airflow Connections store configuration required to connect to external systems.
+
+Examples include:
+
+- AWS
+- PostgreSQL
+- MySQL
+- HTTP APIs
+
+Actual AWS Connection configuration is deferred to the AWS integration module.
+
+No production AWS credentials are configured in this local environment.
+
+---
+
+## 11. Verification and Troubleshooting
+
+### Check Airflow version
+
+```bash
+docker compose exec airflow-apiserver airflow version
+```
+
+### List installed providers
+
+```bash
+docker compose exec airflow-apiserver airflow providers list
+```
+
+### Check DAG import errors
+
+```bash
+docker compose exec airflow-apiserver airflow dags list-import-errors
+```
+
+### List registered DAGs
+
+```bash
+docker compose exec airflow-apiserver airflow dags list
+```
+
+### Check a specific DAG
+
+```bash
+docker compose exec airflow-apiserver airflow dags list | grep northstar
+```
+
+### Verify DAG folder mounting
+
+```bash
+docker compose exec airflow-dag-processor ls -l /opt/airflow/dags/
+```
+
+### Common issues
+
+**DAG not appearing in the UI**
+
+- Check that the Python file is inside the `dags/` folder.
+- Verify that the file is visible inside the DAG Processor container.
+- Check DAG Processor logs.
+- Check import errors.
+- Confirm the DAG has been registered.
+
+**Container not healthy**
+
+- Run `docker compose ps`.
+- Inspect the relevant service logs.
+- Check Docker Desktop resources.
+
+**Task failure**
+
+- Open the DAG in Airflow.
+- Select the failed task.
+- Inspect its task logs.
+- Identify the Python exception or execution error.
+
+---
+
+## 12. Security and Development Practices
+
+The following practices apply to this environment:
+
+- Do not commit passwords, API keys or other secrets.
+- Keep `.env` out of public version control.
+- Preserve the Fernet key securely.
+- Do not use default development credentials in production.
+- Avoid placing large datasets or credentials in XCom.
+- Avoid expensive external operations during DAG parsing.
+- Use synthetic/local data for initial testing.
+- Keep task execution and data transformation separate from scheduling logic.
+- Use stable Airflow 3.x public interfaces.
+
+Airflow 3.x DAG authoring uses `airflow.sdk`.
+
+Provider import paths and versions should be checked for compatibility with the installed Airflow release.
+
+---
+
+## 13. Known Limitations and Future Improvements
+
+The current environment is intended for local development.
+
+The following improvements remain relevant:
+
+1. Establish explicit provider constraints or a reproducible dependency lock.
+2. Add a documented `.gitignore` and verify that secrets are excluded.
+3. Add automated DAG validation and testing.
+4. Configure AWS Connections using an appropriate credential method.
+5. Introduce retries, timeouts and idempotency in production-style DAGs.
+6. Prepare deployment-specific configuration before any production use.
+
+---
+
+## 14. Module 02 Learning Outcomes
+
+Completed practical exercises:
+
+- Installed and configured local Airflow.
+- Understood Docker Compose services.
+- Verified PostgreSQL and Redis.
+- Created and executed a basic DAG.
+- Built a multi-task ETL workflow.
+- Defined task dependencies.
+- Inspected Graph view and task logs.
+- Simulated and investigated task failures.
+- Used Airflow Variables.
+- Practised stopping and restarting Airflow services.
+
+### Module 02 Completion
+
+The local development environment and core hands-on exercises have been completed.
+
+Formal module acceptance remains subject to final configuration, security, reproducibility and documentation verification.
+
+---
+
+## 15. Next Learning Milestone
+
+**Module 03 — Airflow DAG Development**
+
+The next module will build on this environment and focus on developing more robust Airflow workflows for the Northstar Retail Data Platform.
