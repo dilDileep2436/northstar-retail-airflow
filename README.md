@@ -541,3 +541,18 @@ Formal module acceptance remains subject to final configuration, security, repro
 **Module 03 — Airflow DAG Development**
 
 The next module will build on this environment and focus on developing more robust Airflow workflows for the Northstar Retail Data Platform.
+
+
+## Provider Version Management
+
+The project uses the official Apache Airflow 3.3.1 Docker image.
+
+The installed Airflow provider versions are recorded in `provider-versions.txt`.
+
+To regenerate this inventory:
+
+```bash
+docker compose exec -T airflow-apiserver python -m pip freeze | grep '^apache-airflow-providers-' > provider-versions.txt
+```
+
+**Reproducibility note:** This file records provider versions only. It is not a complete Python dependency lock file. The Airflow image tag is pinned to 3.3.1; full dependency-level reproducibility has not yet been established.
