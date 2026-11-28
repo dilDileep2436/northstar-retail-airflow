@@ -49,7 +49,10 @@ northstar-retail-airflow/
 │
 ├── dags/
 │   ├── northstar_hello_world.py
-│   └── northstar_retail_etl.py
+│   ├── northstar_retail_etl.py
+│   └── retail_daily_ingestion.py
+├── M0_airflow_architecture.md
+├── Module_03_Cheatsheet.md
 │
 ├── logs/
 │
@@ -556,3 +559,94 @@ docker compose exec -T airflow-apiserver python -m pip freeze | grep '^apache-ai
 ```
 
 **Reproducibility note:** This file records provider versions only. It is not a complete Python dependency lock file. The Airflow image tag is pinned to 3.3.1; full dependency-level reproducibility has not yet been established.
+
+---
+
+## 16. Module 03 — Airflow DAG Development
+
+**Project DAG:** `retail_daily_ingestion`  
+**Airflow version:** 3.3.1  
+**Implementation status:** Completed and successfully executed  
+**Formal module status:** Pending final knowledge check
+
+### 16.1 Deliverables
+
+- `dags/retail_daily_ingestion.py` — local retail ingestion DAG.
+- `M0_airflow_architecture.md` — architecture notes prepared during Module 01.
+- `Module_03_Cheatsheet.md` — Module 03 concepts, commands and troubleshooting reference.
+
+### 16.2 DAG structure
+
+The DAG is authored using the Airflow 3.x public interface from `airflow.sdk` and contains nine tasks organized into four TaskGroups.
+
+| TaskGroup | Tasks | Responsibility |
+|---|---|---|
+| `validation_group` | `check_source_files`, `validate_schema`, `record_manifest` | Verify source file and schema; create a compact manifest |
+| `transformation_group` | `prepare_raw_data`, `transform_sales_data` | Prepare and transform local order data |
+| `quality_group` | `validate_row_counts`, `check_data_quality` | Verify output row count and basic data quality |
+| `publication_group` | `publish_curated_data`, `record_audit_summary` | Perform local mock publication checks and record an audit summary |
+
+Overall dependency flow:
+
+```text
+validation_group
+       |
+       v
+transformation_group
+       |
+       v
+quality_group
+       |
+       v
+publication_group
+```
+
+### 16.3 Local data flow
+
+- Input CSV on the host: `data/orders.csv`
+- Input CSV in the Airflow container: `/opt/airflow/data/orders.csv`
+- Output CSV on the host: `output/orders_transformed.csv`
+- Output CSV in the Airflow container: `/opt/airflow/output/orders_transformed.csv`
+
+The exercise calculates `amount_with_tax` using a 10% tax assumption. The transformation checks the processed record count against the manifest before replacing the final output file.
+
+Small metadata such as file name, record count, status and output path is passed between tasks using XCom. The data file itself is not passed through XCom.
+
+### 16.4 Verification evidence
+
+The following checks were completed:
+
+- `airflow dags list-import-errors` returned `No data found`.
+- `retail_daily_ingestion` appeared in the registered DAG list.
+- Airflow UI Graph view showed all four TaskGroups and nine tasks with the intended dependency flow.
+- A manual DAG run completed successfully.
+- The final audit task log reported the source file, source record count, quality status, published filename and publication status.
+
+### 16.5 Scope and limitations
+
+- The DAG currently uses `schedule=None` and is manually triggered. Scheduling and data intervals are addressed in Module 04.
+- Publication is a local mock operation. No S3 upload, AWS Glue job or Athena query is performed.
+- The exercise uses local synthetic/sample data; no AWS resources or AWS spend were introduced.
+- The final output path is shared between runs. Avoid concurrent runs until run-specific output paths and publication behavior are implemented.
+- The unique temporary file reduces temporary-file collisions, but it does not make the shared final output path safe for concurrent runs.
+- This is a learning implementation, not a production-ready pipeline.
+
+### 16.6 Git record
+
+Module 03 implementation commit:
+
+```text
+e09b873 Implement local retail ingestion DAG
+```
+
+The commit was pushed to the GitHub `main` branch. README and cheatsheet documentation updates should be committed separately after review.
+
+---
+
+## 17. Next Learning Milestone
+
+**Module 04 — Scheduling, Data Intervals, Dependencies and Timetables**
+
+The next module will build on `retail_daily_ingestion` and focus on scheduling semantics, logical dates, data intervals, catchup behavior and timetable decisions.
+
+Module 03 implementation and execution evidence are recorded above. Complete the Module 03 knowledge check and formal acceptance before marking the module as Passed.
