@@ -21,3 +21,7 @@ venv/
 .DS_Store
 Thumbs.db
 config/airflow.cfg
+
+# Local sample data and generated pipeline output
+data/
+output/
