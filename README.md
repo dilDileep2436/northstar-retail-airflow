@@ -643,10 +643,96 @@ The commit was pushed to the GitHub `main` branch. README and cheatsheet documen
 
 ---
 
-## 17. Next Learning Milestone
+## 17. Module 04 — Scheduling, Data Intervals, Dependencies and Timetables
 
-**Module 04 — Scheduling, Data Intervals, Dependencies and Timetables**
+**Airflow version:** 3.3.1  
+**Business timezone:** `Asia/Kolkata`  
+**Learning status:** Practical exercises completed; knowledge assessment passed (5/5); repository closeout pending.
 
-The next module will build on `retail_daily_ingestion` and focus on scheduling semantics, logical dates, data intervals, catchup behavior and timetable decisions.
+### 17.1 Scheduling contract
 
-Module 03 implementation and execution evidence are recorded above. Complete the Module 03 knowledge check and formal acceptance before marking the module as Passed.
+The Northstar business day follows India Standard Time (IST), from midnight to midnight.
+
+| Decision | Northstar configuration |
+|---|---|
+| Production frequency | Daily |
+| Production cron | `0 0 * * *` |
+| Business timezone | `Asia/Kolkata` |
+| Data interval timetable | `CronDataIntervalTimetable` |
+| Automatic catchup | `False` |
+| Maximum active DAG runs | `1` |
+| Historical recovery | Explicit Airflow backfill |
+| Default dependency trigger rule | `all_success` |
+
+Production schedule example:
+
+```python
+schedule=CronDataIntervalTimetable(
+    "0 0 * * *",
+    timezone=pendulum.timezone("Asia/Kolkata"),
+)
+```
+
+For a scheduled run at 30 November 00:00 IST, the completed interval is 29 November 00:00 IST (inclusive) to 30 November 00:00 IST (exclusive). The business date processed is 29 November. Internally, the corresponding UTC boundary is 29 November 18:30 UTC.
+
+### 17.2 Practical DAGs and experiments
+
+The following temporary learning DAGs were created and tested:
+
+| DAG / exercise | Purpose | Evidence / result |
+|---|---|---|
+| `northstar_schedule_inspector` | Inspect manual-run context | Manual run showed a point-in-time interval; used to distinguish manual execution context from scheduled data intervals |
+| `northstar_daily_schedule_test` | Validate timezone and timetable behavior | Hourly `CronDataIntervalTimetable` produced a one-hour interval: 09:00–10:00 IST; task executed later at approximately 10:36 IST |
+| `northstar_catchup_true` | Demonstrate historical scheduling | Four eligible daily runs were visible for 29 Nov–2 Dec 2026 |
+| `northstar_catchup_false` | Compare catchup behavior | Latest eligible scheduled run only (2 Dec 2026) |
+| `northstar_catchup_false` backfill | Explicitly recover historical intervals | Backfill for 29–30 Nov 2026 created two runs with `Missing Runs`; completed successfully with max active runs set to 1 |
+| `northstar_dependency_test` | Validate sequential dependencies and failure propagation | Five tasks succeeded in sequence; a deliberate validation failure caused downstream tasks to become `upstream_failed` |
+
+The hourly schedule was a temporary test configuration to avoid waiting for a daily boundary. Restore the intended daily schedule before reusing the schedule-test DAG for a production-style demonstration. The test DAGs are learning artifacts and are not the production `retail_daily_ingestion` DAG.
+
+### 17.3 Concepts demonstrated
+
+- Cron fields and common presets.
+- Timezone-aware DAG start dates and schedules.
+- UTC timestamps versus India business time.
+- `logical_date`, `data_interval_start`, `data_interval_end`, and actual task execution time.
+- Difference between trigger-based scheduling and data-interval scheduling.
+- `CronDataIntervalTimetable` and `CronTriggerTimetable`.
+- `catchup=True` versus `catchup=False`.
+- Explicit historical backfill and reprocessing behavior.
+- `max_active_runs` as a DAG-run concurrency limit.
+- Sequential dependencies using `>>`.
+- Default `all_success` behavior and downstream `upstream_failed` states.
+
+### 17.4 Knowledge assessment
+
+**Result: 5/5 (100%)**
+
+All five answers were correct:
+
+1. A run at 1 December 00:00 IST processes the 30 November business interval.
+2. `CronDataIntervalTimetable` is used for completed data intervals.
+3. `catchup=False` does not automatically create all missed historical runs.
+4. A downstream task whose upstream dependency fails becomes `upstream_failed` under the default `all_success` rule.
+5. `max_active_runs=1` allows at most one active DAG run at a time.
+
+### 17.5 Production considerations and limitations
+
+- `catchup=False` does not prevent an explicitly requested backfill.
+- Backfill date ranges must be interpreted against the DAG's timetable and data intervals.
+- `max_active_runs=1` limits active DAG runs; it is not a database lock and does not by itself serialize every task across different DAGs.
+- A successful task run does not by itself prove that the intended business data interval was selected; inspect runtime context and task logs.
+- The temporary test DAGs do not replace validation of the production retail ingestion DAG.
+- Validate idempotency and source-data availability before production backfills.
+
+### 17.6 Module 04 closeout
+
+Practical scheduling, catchup, backfill, dependency, and failure-propagation exercises are complete. The knowledge assessment is passed (5/5). Update the repository documentation, review `git status`, and commit the Module 04 documentation and learning DAGs before marking the module formally Passed.
+
+---
+
+## 18. Next Learning Milestone
+
+**Module 05 — XCom, Task Context and Inter-Task Communication**
+
+Module 05 will build on the TaskFlow and dependency patterns from Modules 03 and 04. It will focus on passing small metadata between tasks, understanding XCom behavior and lifecycle, and using runtime task context safely. Large datasets must remain in files or object storage rather than being passed through XCom.
