@@ -50,9 +50,20 @@ northstar-retail-airflow/
 ├── dags/
 │   ├── northstar_hello_world.py
 │   ├── northstar_retail_etl.py
-│   └── retail_daily_ingestion.py
+│   ├── retail_daily_ingestion.py
+│   ├── northstar_xcom_explicit_demo.py
+│   ├── northstar_context_inspector.py
+│   ├── northstar_dynamic_mapping_demo.py
+│   ├── northstar_xcom_objectstorage_demo.py
+│   └── northstar_glue_idempotency_demo.py
+├── docs/
+│   └── module-05-metadata-contract.md  # Add the prepared contract here
 ├── M0_airflow_architecture.md
 ├── Module_03_Cheatsheet.md
+│
+├── data/
+│   ├── xcom/                          # Local Object Storage XCom POC
+│   └── glue_execution_ledger.json     # Simulated execution ledger (runtime)
 │
 ├── logs/
 │
@@ -494,6 +505,10 @@ The following practices apply to this environment:
 - Use synthetic/local data for initial testing.
 - Keep task execution and data transformation separate from scheduling logic.
 - Use stable Airflow 3.x public interfaces.
+- Keep XCom payloads small, serializable and limited to task-to-task metadata.
+- Keep business datasets and large files in object storage rather than passing them through XCom.
+- Make external operations retry-safe; do not assume an Airflow retry is automatically idempotent.
+- Use a durable execution record to identify and recover previously submitted external jobs.
 
 Airflow 3.x DAG authoring uses `airflow.sdk`.
 
@@ -513,6 +528,10 @@ The following improvements remain relevant:
 4. Configure AWS Connections using an appropriate credential method.
 5. Introduce retries, timeouts and idempotency in production-style DAGs.
 6. Prepare deployment-specific configuration before any production use.
+7. The Module 05 Object Storage XCom POC used the local filesystem backend; AWS S3-backed XCom was not configured or tested.
+8. The Module 05 Glue submission POC simulated an external Glue job. Its JSON execution ledger is for a single-process learning demonstration and is not concurrency-safe for production.
+9. Python unit tests for the Module 05 metadata contract were deferred by learner choice and remain outstanding.
+10. The Module 05 local XCom object files and simulated execution ledger are runtime artifacts; do not treat them as source-controlled business data.
 
 ---
 
@@ -731,8 +750,117 @@ Practical scheduling, catchup, backfill, dependency, and failure-propagation exe
 
 ---
 
-## 18. Next Learning Milestone
+## 18. Module 05 — XCom, Metadata Handoffs, Retries and Dynamic Task Mapping
 
-**Module 05 — XCom, Task Context and Inter-Task Communication**
+**Airflow version:** 3.3.1  
+**Learning status:** Learning complete; practical POCs and final knowledge check completed  
+**Knowledge check:** 7/8 (87.5%)  
+**Formal repository closeout:** Pending Git review and commit
 
-Module 05 will build on the TaskFlow and dependency patterns from Modules 03 and 04. It will focus on passing small metadata between tasks, understanding XCom behavior and lifecycle, and using runtime task context safely. Large datasets must remain in files or object storage rather than being passed through XCom.
+### 18.1 Learning outcomes
+
+- Automatic TaskFlow XCom return values.
+- Explicit XCom communication using `xcom_push()` and `xcom_pull()`.
+- Runtime task context using `get_current_context()`.
+- XCom serialization and metadata contract design.
+- XCom lifecycle and retry considerations.
+- Idempotency keys and durable execution records.
+- Dynamic Task Mapping using `.expand()`.
+- Object Storage XCom Backend and threshold-based offloading.
+- Separation of orchestration metadata from business datasets.
+
+### 18.2 Practical POCs
+
+| POC / DAG | Purpose | Result |
+|---|---|---|
+| `northstar_xcom_explicit_demo.py` | Demonstrate explicit XCom push/pull between validation, Glue-submission simulation and Athena-verification tasks | All three tasks executed successfully; accepted |
+| `northstar_context_inspector.py` | Inspect task instance, DAG run, try number, map index, logical date and data interval context | Successful manual execution |
+| `northstar_dynamic_mapping_demo.py` | Discover four regional manifest metadata entries and expand one processing task into four mapped instances | All four mapped instances succeeded; map indexes 0–3 |
+| `northstar_xcom_objectstorage_demo.py` | Compare small metadata XCom with a larger payload using Object Storage XCom Backend | Local filesystem offloading and downstream retrieval verified |
+| `northstar_glue_idempotency_demo.py` | Simulate a Glue submission, persist its job ID, deliberately fail the first attempt and reuse the same ID on retry | Retry succeeded without creating a second simulated execution |
+
+### 18.3 XCom metadata contract
+
+The Northstar task handoff design uses XCom for small, serializable metadata such as:
+
+- `manifest_ref`
+- `record_count`
+- `validation_status`
+- `transformation_id`
+- `glue_job_id`
+- `curated_prefix`
+
+Business datasets, CSV files and large DataFrames remain in external storage. XCom communicates references and execution metadata rather than transporting the datasets themselves.
+
+The prepared metadata contract should be retained in the repository under `docs/module-05-metadata-contract.md`.
+
+### 18.4 Object Storage XCom Backend configuration and evidence
+
+The local environment was verified with:
+
+| Setting / component | Verified value |
+|---|---|
+| Common IO provider | `apache-airflow-providers-common-io` 1.8.0 |
+| Backend class | `airflow.providers.common.io.xcom.backend.XComObjectStorageBackend` |
+| Storage path | `file:///opt/airflow/data/xcom` |
+| Offload threshold | 1024 bytes |
+| Compression | `gzip` |
+| Storage implementation tested | Local filesystem |
+
+The provider was verified in the API server, scheduler, DAG processor and worker containers. The backend class import succeeded, Compose configuration validated, the shared storage directory was writable by scheduler and worker, and the large XCom payload was offloaded and retrieved successfully.
+
+**Scope limitation:** This POC used local filesystem storage. An AWS S3-backed XCom configuration and AWS connection were not tested.
+
+### 18.5 Retry and idempotency design
+
+The simulated Glue POC generated a deterministic transformation ID from the manifest reference and data interval using SHA-256.
+
+The task then:
+
+1. Checked a local JSON execution ledger.
+2. Created and persisted a simulated Glue job ID when no record existed.
+3. Deliberately failed after persisting the job ID.
+4. Retried and found the existing transformation record.
+5. Reused the original job ID and returned metadata through XCom.
+
+The execution evidence showed the same job ID across both attempts and one ledger entry for the transformation.
+
+**Production limitation:** The JSON file is a learning ledger, not a concurrency-safe production execution registry. A production implementation requires durable, transactional and concurrency-safe persistence, such as a database table with a uniqueness constraint on the transformation identifier. The POC simulated Glue submission; it did not start a real AWS Glue job.
+
+### 18.6 Knowledge assessment
+
+**Result: 7/8 (87.5%) — Passed**
+
+The assessment covered:
+
+- XCom versus business data storage.
+- Retry recovery and durable execution records.
+- Dynamic Task Mapping.
+- Object Storage XCom threshold behavior.
+- Metadata serialization and payload design.
+- XCom lifecycle and retry safety.
+- Runtime `map_index`.
+- End-to-end Northstar architecture.
+
+The incorrect response concerned relying on a previous attempt's XCom value. The correct design is to verify external execution state through a durable record rather than depend solely on prior-attempt XCom.
+
+### 18.7 Deferred items and closeout
+
+- Python unit tests for the metadata contract were deferred by learner choice. They are not marked complete.
+- AWS S3-backed XCom integration was not performed; local filesystem offloading was demonstrated instead.
+- The simulated execution ledger is not production-ready for concurrent submissions.
+- Review the Module 05 DAGs and documentation, confirm generated runtime artifacts are excluded from Git, and commit the intended learning artifacts.
+- The metadata contract file was prepared separately and should be added to the repository under `docs/`.
+
+### 18.8 Module 05 completion decision
+
+The six assignment areas were covered, the practical POCs were successful, and the final knowledge check was passed. Module 05 learning is complete. Formal repository closeout remains pending until the README, metadata contract and selected DAG artifacts are reviewed and committed.
+
+---
+
+## 19. Next Learning Milestone
+
+**Module 06 — Next Airflow learning milestone**
+
+Continue with the next module defined by the Airflow Handson Master Learning Prompt. Preserve the Northstar Retail Data Platform architecture and the design decisions established in Modules 01–05.
+
