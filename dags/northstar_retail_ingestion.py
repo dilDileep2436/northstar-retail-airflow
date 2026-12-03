@@ -1,4 +1,4 @@
-from airflow.sdk import dag, CronDataIntervalTimetable,get_current_context
+from airflow.sdk import dag, task, CronDataIntervalTimetable,get_current_context
 import pendulum
 from datetime import datetime
 
