@@ -858,9 +858,343 @@ The six assignment areas were covered, the practical POCs were successful, and t
 
 ---
 
-## 19. Next Learning Milestone
+------------------------------------------------------------------------
 
-**Module 06 — Next Airflow learning milestone**
+## 19. Module 06 --- Sensors, Deferrable Operators and Event-Driven Workflows
 
-Continue with the next module defined by the Airflow Handson Master Learning Prompt. Preserve the Northstar Retail Data Platform architecture and the design decisions established in Modules 01–05.
+**Airflow version:** 3.3.1\
+**Business timezone:** `Asia/Kolkata`\
+**Learning status:** PASSED --- all seven assignment areas completed;
+practical evidence and repository changes reviewed.\
+**Git branch:** `module6`\
+**Documentation:**
+`docs/module-06-sensors-deferrable-event-driven-workflows.md`
 
+### 19.1 Learning outcomes
+
+-   Compared sensor `poke` and `reschedule` modes.
+-   Distinguished sensor `timeout`, task `execution_timeout`, and retry
+    behaviour.
+-   Tested `soft_fail=True` and the resulting `skipped` state.
+-   Implemented a deferrable `FileSensor` and observed Triggerer
+    behaviour.
+-   Tested multiple concurrent deferred waits and Triggerer
+    outage/recovery.
+-   Integrated AWS role assumption, an Airflow AWS connection, and S3
+    readiness detection.
+-   Implemented Airflow Asset producer-consumer orchestration.
+-   Evaluated polling frequency, worker-slot occupancy, Triggerer
+    dependency and event-driven design trade-offs.
+
+### 19.2 Module 06 DAG deliverables
+
+  ------------------------------------------------------------------------
+  DAG                                  Purpose
+  ------------------------------------ -----------------------------------
+  `northstar_sensor_modes_demo`        Compare PythonSensor `poke` and
+                                       `reschedule` modes
+
+  `northstar_sensor_timeout_demo`      Demonstrate sensor timeout and
+                                       `soft_fail` behaviour
+
+  `northstar_sensor_retry_demo`        Demonstrate retry after a transient
+                                       callable exception
+
+  `northstar_deferrable_sensor_demo`   Demonstrate deferrable FileSensor
+                                       and Triggerer
+
+  `northstar_aws_connection_test`      Verify AWS role identity from an
+                                       Airflow task using `AwsBaseHook`
+
+  `northstar_s3_readiness`             Wait for the Northstar orders
+                                       object in S3 using a deferrable
+                                       S3KeySensor and publish an Asset
+
+  `northstar_orders_consumer`          Run downstream processing when the
+                                       orders Asset is updated
+  ------------------------------------------------------------------------
+
+### 19.3 Sensor and timeout findings
+
+-   `poke` keeps a worker occupied while waiting.
+-   `reschedule` releases the worker between checks; the scheduler
+    schedules a later attempt.
+-   A deferrable sensor hands the wait to a Triggerer and releases the
+    worker while deferred.
+-   Sensor `timeout` limits total sensor waiting time.
+    `AirflowSensorTimeout` does not become retryable merely because
+    `retries` is configured.
+-   `execution_timeout` is a per-task execution limit and is distinct
+    from sensor timeout.
+-   A transient exception such as `ConnectionError` can follow the
+    configured task retry policy.
+-   `soft_fail=True` makes a sensor timeout result in `skipped`, not a
+    successful delivery. It is appropriate only when skipping an
+    optional dependency is an accepted business outcome.
+
+### 19.4 Deferrable execution evidence
+
+The FileSensor used `fs_default` with the shared local orders directory.
+A path configuration containing leading whitespace initially caused a
+timeout; correcting the path allowed the Triggerer to detect the file
+and resume the task.
+
+Experiments demonstrated: - A deferred FileSensor resumed successfully
+after the file appeared. - Two independent DAG runs could have deferred
+triggers active concurrently; both resumed after the file appeared. - A
+task remained deferred while the Triggerer was stopped. After the
+Triggerer restarted and became healthy, the file was created and the
+task resumed successfully.
+
+The outage test demonstrated recovery after Triggerer restart; it did
+not test file detection while the Triggerer was offline.
+
+### 19.5 AWS and S3 readiness POC
+
+-   POC bucket: `northstar-retail-poc-airflow`
+-   Region: `us-east-1`
+-   Airflow connection ID: `northstar-aws`
+-   Assumed role: `NorthstarAirflowRole`
+-   AWS profile: `northstar-airflow`
+-   AWS configuration directory: `~/.aws-northstar`, outside the Git
+    repository
+-   Container mount: `/home/airflow/.aws:ro`
+
+The AWS role identity was verified from an actual Airflow task using
+`AwsBaseHook`.
+
+The S3 readiness DAG used a deferrable `S3KeySensor` for:
+
+`retail/raw/orders/orders.csv`
+
+Tests covered: - Existing object detection. - Late-arriving object
+detection after the task deferred. - Missing object timeout and failure.
+
+The sensor used an explicit timeout and `retries=0` for the readiness
+POC.
+
+**Security limitation:** The POC role policy currently grants bucket
+listing and broad object-level read/write/delete permissions within the
+project bucket. This was an intentional learning choice, not a
+production least-privilege policy. Narrow permissions to required
+prefixes and actions before production use. AWS credentials remained
+outside the repository and were mounted read-only.
+
+### 19.6 Asset producer-consumer design
+
+The producer `northstar_s3_readiness` publishes:
+
+`s3://northstar-retail-poc-airflow/retail/raw/orders/orders.csv`
+
+through the sensor's `outlets` parameter after successful readiness
+detection.
+
+The consumer `northstar_orders_consumer` subscribes to the same Asset
+using `schedule=[orders_asset]`. It does not run its own S3 sensor.
+
+One producer can publish an Asset consumed by multiple independent
+downstream DAGs. This avoids duplicating the same S3 readiness polling
+in every consumer.
+
+**Scope distinction:** The consumer was verified through Airflow Asset
+scheduling. Native S3 Event Notifications → SQS → Airflow was not
+implemented. The producer still polls S3 through its deferrable sensor.
+
+### 19.7 Polling and operational design
+
+Approximate logical sensor checks per hour:
+
+`number_of_sensors × 3600 / poke_interval_seconds`
+
+For 100 sensors: - 10-second interval: 36,000 logical checks/hour. -
+30-second interval: 12,000 logical checks/hour. - 60-second interval:
+6,000 logical checks/hour. - 300-second interval: 1,200 logical
+checks/hour.
+
+These are logical checks, not guaranteed one-to-one AWS API request
+counts.
+
+Design guidance: - Use poke for short waits. - Use reschedule when
+deferrable waiting is unavailable and worker-slot release is needed. -
+Prefer deferrable sensors for long, unpredictable waits, while
+monitoring Triggerer health and capacity. - Use Assets to coordinate
+downstream DAGs without duplicate external readiness sensors. - Evaluate
+S3 Event Notifications and SQS for a higher-volume event-driven
+ingestion design.
+
+### 19.8 Verification and completion
+
+-   Docker Compose configuration validation succeeded.
+-   `airflow dags list-import-errors` returned `No data found`.
+-   All seven Module 06 DAG IDs appeared in the registered DAG listing.
+-   Triggerer service was reported `Up` and `healthy`.
+-   Producer-to-consumer Asset scheduling was exercised successfully.
+-   Module 06 documentation was added at
+    `docs/module-06-sensors-deferrable-event-driven-workflows.md`.
+-   Changes were committed and pushed on branch `module6` (commit hash
+    not recorded in this README update).
+
+**Module 06 status: PASSED.**
+
+### 19.9 Remaining considerations
+
+-   Tighten the POC IAM policy before production use.
+-   Native S3 Event Notifications → SQS ingestion remains a future
+    design option, not an implemented feature.
+-   The AWS connection test DAG is a diagnostic learning artifact;
+    review whether to retain it or move it out of the production DAG
+    folder when preparing a deployment.
+-   Continue to distinguish learning POC evidence from production
+    readiness.
+
+------------------------------------------------------------------------
+
+## 20. Module 07 — Hooks, Connections, Providers and AWS Authentication
+
+**Airflow version:** 3.3.1  
+**Amazon provider:** 9.34.0  
+**Learning status:** PASSED — hands-on exercises, benchmark validation and final knowledge check completed.  
+**AWS connection ID:** `northstar-aws`  
+**AWS region:** `us-east-1`  
+**Cheatsheet:** `docs/module-07-hooks-connections-providers-aws-authentication-cheatsheet.md`
+
+### 20.1 Learning outcomes
+
+- Distinguished provider packages, Hooks, Operators and Sensors.
+- Used Airflow Connections to centralize external-system configuration.
+- Configured and used the `northstar-aws` connection for AWS access.
+- Practised S3 access using `S3Hook`.
+- Waited for S3 object readiness using `S3KeySensor`.
+- Orchestrated AWS Glue using `GlueJobOperator`.
+- Executed Athena SQL using `AthenaOperator`.
+- Used `AthenaHook` and its underlying boto3 client for controlled query submission, polling and result retrieval.
+- Reviewed AWS credential-chain behavior, local profile use, IAM role authentication and least-privilege design.
+- Implemented Athena query-submission idempotency and query execution monitoring.
+- Compared CSV, Parquet and partitioned Parquet performance using an automated Athena benchmark.
+
+### 20.2 Provider and connection conventions
+
+| Item | Northstar configuration |
+|---|---|
+| Airflow core | `3.3.1` |
+| Amazon provider | `9.34.0` |
+| AWS connection ID | `northstar-aws` |
+| Local AWS profile | `northstar-airflow` |
+| AWS region | `us-east-1` |
+| Airflow IAM role | `NorthstarAirflowRole` |
+
+Provider versions are observed environment versions. Continue to pin compatible dependencies and verify provider APIs against the installed version. A complete dependency lock file has not been established.
+
+### 20.3 AWS integration patterns exercised
+
+| Integration | Interface | Business purpose |
+|---|---|---|
+| S3 object inspection | `S3Hook` | List, check and inspect objects |
+| S3 file readiness | `S3KeySensor` | Wait for an expected source object |
+| Glue ETL execution | `GlueJobOperator` | Launch and monitor a Glue job |
+| Athena SQL execution | `AthenaOperator` | Execute validation and analytics SQL |
+| Custom Athena workflow | `AthenaHook` | Submit, poll and retrieve query results |
+| Low-level AWS API | `AwsBaseHook` / boto3 | Access AWS APIs not exposed by a higher-level hook |
+
+The relevant provider imports and short business-case syntax examples are maintained in the Module 07 cheatsheet.
+
+### 20.4 AWS authentication and security decisions
+
+- The Airflow AWS connection ID is `northstar-aws`.
+- Local development uses the `northstar-airflow` profile and role-assumption chain.
+- AWS role identity was verified from an Airflow task.
+- Credentials and AWS configuration remain outside the Git repository and are mounted read-only in the local container environment.
+- DAG code references the connection ID rather than embedding AWS access keys.
+- Airflow's AWS permissions and the Glue job's execution-role permissions are separate responsibilities.
+- Create AWS clients and perform network calls inside task execution, not during DAG parsing.
+
+**Production security follow-up:** The POC IAM permissions are broader than a production least-privilege design. Restrict S3 access to required prefixes and actions, review Glue/Athena permissions, and document the deployed workload-identity strategy before production use. A production Secrets Backend configuration was covered conceptually but was not completed as a deployment exercise.
+
+### 20.5 Athena query idempotency and recovery
+
+A deterministic SHA-256 token was derived from the DAG ID, run ID, task ID and SQL statement and supplied as Athena's `ClientRequestToken`.
+
+Key findings:
+
+- Reusing the same token with the same request parameters can return the same Athena query execution ID.
+- Query-submission idempotency does not guarantee idempotent downstream data writes.
+- Submission and monitoring can be separated so a retry does not blindly submit another query.
+- A failed Athena execution cannot be resumed; a new logical execution requires a new token.
+- Small execution identifiers and metrics belong in XCom; query datasets do not.
+
+`AthenaHook` methods exercised included `run_query`, `poll_query_status`, `get_query_results` and `get_conn`. The underlying boto3 client was used for `get_query_execution`.
+
+### 20.6 Athena monitoring
+
+The monitoring exercise captured:
+
+- `DataScannedInBytes`
+- `EngineExecutionTimeInMillis`
+- `TotalExecutionTimeInMillis`
+- `QueryQueueTimeInMillis`
+- `QueryPlanningTimeInMillis`
+
+These metrics help distinguish data scanned, engine execution, queue delay and query planning overhead. Scan reduction should not be reported as an equivalent runtime improvement.
+
+### 20.7 Automated benchmark evidence
+
+The benchmark used 21.25 million synthetic order records across CSV, nonpartitioned Parquet and partitioned Parquet datasets.
+
+| Dataset | Approximate stored size |
+|---|---:|
+| Source CSV | 2.02 GiB |
+| Nonpartitioned Parquet | 534 MiB |
+| Partitioned Parquet | 548 MiB |
+
+For the January 2026 filtered query:
+
+| Format | Data scanned |
+|---|---:|
+| CSV | 2067.38 MB |
+| Parquet | 127.94 MB |
+| Partitioned Parquet | 4.34 MB |
+
+This represents approximately 99.79% less data scanned for the tested January query when comparing CSV with partitioned Parquet.
+
+Validation evidence:
+- Full record counts matched across all three formats: 21,250,000.
+- January 2026 record counts matched: 900,323.
+- January revenue reconciled across formats.
+- Category aggregations matched.
+- The automated benchmark executed nine queries and all validations passed.
+- The JSON benchmark report was uploaded to the S3 benchmark reports prefix.
+
+**Interpretation notes:** Athena may use metadata/statistics optimizations for `COUNT(*)`; a reported zero scanned MB does not mean no physical work occurred. Query queue and planning time can affect total runtime. The scan reduction applies to the tested query and data layout, not every workload.
+
+### 20.8 Key architecture decisions
+
+- Use Hooks for direct interaction with external systems from Python task logic.
+- Use Operators for standard task-level integrations.
+- Use Sensors when a workflow must wait for an external condition.
+- Use an Airflow Connection ID instead of embedding credentials in DAG source.
+- Prefer IAM roles/workload identity and temporary credentials over long-lived access keys.
+- Keep distributed Spark transformation in AWS Glue; keep orchestration, dependencies, retries and monitoring in Airflow.
+- Keep large datasets in S3 and pass only small metadata/references through XCom.
+- Pin compatible provider versions and verify exact method signatures.
+- Avoid AWS network calls during DAG parsing.
+
+### 20.9 Completion and deferred hardening
+
+**Module 07 status: PASSED.** The final knowledge check was passed. The learner demonstrated understanding of Hooks versus Operators, IAM role-based authentication and the Airflow/Glue orchestration boundary.
+
+Deferred production-hardening items:
+- Narrow POC IAM policies to the exact required resources and actions.
+- Finalize local versus deployed authentication documentation.
+- Implement and verify a production Secrets Backend if required by the target deployment.
+- Review diagnostic DAG placement and complete repository/Git closeout.
+- Establish reproducible provider/dependency constraints.
+
+These items are documented follow-ups and do not block learning completion.
+
+------------------------------------------------------------------------
+
+## 21. Next Learning Milestone
+
+**Module 08 — Branching, Trigger Rules, Retries, Callbacks and Failure Recovery**
+
+Focus: conditional workflow paths, downstream trigger behavior, retry policies, callbacks, failure handling and safe recovery patterns for the Northstar Retail Data Platform.
